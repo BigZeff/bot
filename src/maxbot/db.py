@@ -105,6 +105,9 @@ class Appeal(Base):
     status: Mapped[str] = mapped_column(String(64), index=True)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resume_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supplement_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Attachment(Base):
