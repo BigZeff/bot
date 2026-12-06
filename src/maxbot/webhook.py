@@ -101,6 +101,18 @@ def build_server(settings, database, messenger, port: int | None = None):
     return ThreadingHTTPServer((settings.webhook_host, bind_port), Handler)
 
 
+def apply_updates(session, messenger, updates, storage=None, initial_admin_max_id: int | None = None, clock: Clock | None = None) -> int:
+    done = 0
+    for update in updates:
+        try:
+            process_update(session, messenger, update, storage, initial_admin_max_id, clock)
+            done += 1
+        except Exception:
+            session.rollback()
+            logger.exception("update failed")
+    return done
+
+
 def poll(settings, database, client: MaxClient) -> None:
     storage = _storage(settings)
     messenger = MaxMessenger(client)
@@ -110,8 +122,7 @@ def poll(settings, database, client: MaxClient) -> None:
         marker = page.get("marker", marker)
         session = database.session()
         try:
-            for update in page.get("updates") or []:
-                process_update(session, messenger, update, storage, settings.initial_admin_max_id)
+            apply_updates(session, messenger, page.get("updates") or [], storage, settings.initial_admin_max_id)
             if not page.get("updates"):
                 run_maintenance(session)
                 session.commit()

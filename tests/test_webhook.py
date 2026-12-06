@@ -59,3 +59,23 @@ def test_webhook_http_checks_secret_header():
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+def test_one_bad_update_does_not_drop_the_next(monkeypatch):
+    seen = []
+
+    def fake(session, messenger, update, storage=None, initial_admin_max_id=None, clock=None):
+        seen.append(update["update_type"])
+        if update["update_type"] == "bad":
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr("maxbot.webhook.process_update", fake)
+    from maxbot.webhook import apply_updates
+
+    class Session:
+        def rollback(self):
+            seen.append("rollback")
+
+    done = apply_updates(Session(), None, [{"update_type": "bad"}, {"update_type": "bot_started"}])
+    assert done == 1
+    assert seen == ["bad", "rollback", "bot_started"]
