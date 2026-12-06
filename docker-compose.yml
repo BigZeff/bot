@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kostroma
+      POSTGRES_PASSWORD: kostroma
+      POSTGRES_DB: kostroma
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kostroma -d kostroma"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://kostroma:kostroma@postgres:5432/kostroma
+      MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
+      MAX_WEBHOOK_SECRET: ${MAX_WEBHOOK_SECRET:-}
+      INITIAL_ADMIN_MAX_ID: ${INITIAL_ADMIN_MAX_ID:-}
+      BOT_MODE: ${BOT_MODE:-polling}
+      STORAGE_DIR: /data/files
+    volumes:
+      - botfiles:/data/files
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
+  botfiles:
