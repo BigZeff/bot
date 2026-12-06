@@ -106,8 +106,7 @@ def test_rating_timeout_and_stats(env):
     assert stats["closed"] == 1
     assert stats["months"]["2026-06"] == 1
     table = build_csv(session, admin, clock)
-    assert table.startswith("number,status")
-    assert "\ufeff" not in table
+    assert table.startswith("\ufeffnumber,status")
     assert appeal.number in table
     assert "Иванова" not in table
     with pytest.raises(PermissionDenied):

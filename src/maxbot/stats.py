@@ -85,4 +85,4 @@ def build_csv(session, actor, clock: Clock | None = None) -> str:
                 item.satisfaction or "",
             ]
         )
-    return buffer.getvalue()
+    return "\ufeff" + buffer.getvalue()
