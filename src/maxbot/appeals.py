@@ -6,22 +6,31 @@ from datetime import timedelta
 
 from maxbot.clock import Clock, as_moscow, format_date
 from maxbot.db import (
+    Answer,
     Appeal,
     Attachment,
     Category,
     Notification,
     NumberCounter,
+    Route,
     RuntimeSettings,
     Subcategory,
+    User,
 )
 from maxbot.errors import Conflict, NotFound, PermissionDenied, ValidationError
-from maxbot.users import ADMIN, MODERATOR, Users, write_audit
+from maxbot.users import ADMIN, EXECUTOR, MODERATOR, Users, write_audit
 from maxbot.validation import normalize_address, normalize_description, require_reason
 
 NEW = "новое"
 IN_PROGRESS = "в работе"
 REJECTED = "отклонено"
 INFO_REQUESTED = "запрошена информация"
+ANSWER_PREPARING = "ответ готовится"
+APPROVED = "согласовано"
+ANSWERED = "ответ дан"
+CLOSED = "закрыто"
+FORWARDED = "переадресовано"
+LOAD_STATUSES = (IN_PROGRESS, INFO_REQUESTED, ANSWER_PREPARING, APPROVED, FORWARDED)
 MAX_FILES = 5
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -183,8 +192,24 @@ class Appeals:
     def approve(self, actor, appeal_id: int) -> Appeal:
         self.users.require_role(actor, MODERATOR, ADMIN)
         appeal = self._require_status(appeal_id, NEW)
+        executor = self.choose_executor(appeal.subcategory_id)
+        if executor is None:
+            appeal.executor_id = None
+            self._change_status(appeal, FORWARDED, actor, "approve_unassigned")
+            self._notify(
+                appeal.citizen_id,
+                appeal.id,
+                f"Обращение {appeal.number} принято и передано администратору для назначения исполнителя.",
+            )
+            self._notify_admins(
+                appeal,
+                f"Обращение {appeal.number} некому назначить, нужно распределить вручную.",
+            )
+            return appeal
+        appeal.executor_id = executor.id
         self._change_status(appeal, IN_PROGRESS, actor, "approve")
         self._notify(appeal.citizen_id, appeal.id, f"Обращение {appeal.number} переведено в статус «в работе».")
+        self._notify(executor.id, appeal.id, f"Вам назначено обращение {appeal.number}.")
         return appeal
 
     def reject(self, actor, appeal_id: int, reason: str) -> Appeal:
@@ -241,7 +266,244 @@ class Appeals:
         self._change_status(appeal, appeal.resume_status or NEW, citizen, "supplement")
         appeal.resume_status = None
         self._notify_moderators(appeal, f"Гражданин дополнил обращение {appeal.number}.")
+        if appeal.executor_id:
+            self._notify(appeal.executor_id, appeal.id, f"Гражданин дополнил обращение {appeal.number}.")
         return appeal
+
+    def choose_executor(self, subcategory_id: int) -> User | None:
+        routes = (
+            self.session.query(Route)
+            .filter(Route.subcategory_id == subcategory_id, Route.active.is_(True))
+            .order_by(Route.id)
+            .all()
+        )
+        candidates = []
+        for route in routes:
+            user = self.session.get(User, route.executor_id)
+            if user and user.role == EXECUTOR and not user.blocked:
+                candidates.append(user)
+        if not candidates:
+            return None
+
+        def load(user: User) -> int:
+            return (
+                self.session.query(Appeal)
+                .filter(Appeal.executor_id == user.id, Appeal.status.in_(LOAD_STATUSES))
+                .count()
+            )
+
+        return min(candidates, key=lambda user: load(user))
+
+    def set_route(self, actor, subcategory_id: int, executor_id: int, active: bool = True) -> Route:
+        self.users.require_role(actor, ADMIN)
+        executor = self.session.get(User, executor_id)
+        if executor is None or executor.role != EXECUTOR or executor.blocked:
+            raise NotFound("Исполнитель не найден")
+        if self.session.get(Subcategory, subcategory_id) is None:
+            raise NotFound("Подкатегория не найдена")
+        route = (
+            self.session.query(Route)
+            .filter(Route.subcategory_id == subcategory_id, Route.executor_id == executor_id)
+            .one_or_none()
+        )
+        if route is None:
+            route = Route(subcategory_id=subcategory_id, executor_id=executor_id, active=active)
+            self.session.add(route)
+        else:
+            route.active = active
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "route_changed",
+            "subcategory",
+            subcategory_id,
+            f"executor_id={executor_id};active={active}",
+        )
+        self.session.flush()
+        return route
+
+    def executor_queue(self, executor) -> list[Appeal]:
+        self.users.require_role(executor, EXECUTOR)
+        return (
+            self.session.query(Appeal)
+            .filter(
+                Appeal.executor_id == executor.id,
+                Appeal.status.in_((IN_PROGRESS, FORWARDED)),
+            )
+            .order_by(Appeal.id)
+            .all()
+        )
+
+    def executor_load(self, executor) -> int:
+        self.users.require_role(executor, EXECUTOR)
+        return (
+            self.session.query(Appeal)
+            .filter(Appeal.executor_id == executor.id, Appeal.status.in_(LOAD_STATUSES))
+            .count()
+        )
+
+    def accept(self, executor, appeal_id: int) -> Appeal:
+        appeal = self._assigned(executor, appeal_id, IN_PROGRESS, FORWARDED)
+        appeal.accepted_at = self.clock.now()
+        if appeal.status == FORWARDED:
+            self._change_status(appeal, IN_PROGRESS, executor, "accept")
+        else:
+            write_audit(
+                self.session,
+                self.clock,
+                executor.id,
+                "status_changed",
+                "appeal",
+                appeal.id,
+                "action=accept;from=в работе;to=в работе",
+            )
+        return appeal
+
+    def submit_answer(self, executor, appeal_id: int, text: str) -> Answer:
+        appeal = self._assigned(executor, appeal_id, IN_PROGRESS)
+        body = require_reason(text)
+        pending = (
+            self.session.query(Answer)
+            .filter(Answer.appeal_id == appeal.id, Answer.status == "pending")
+            .one_or_none()
+        )
+        if pending is not None:
+            raise Conflict("Ответ уже на согласовании")
+        answer = Answer(
+            appeal_id=appeal.id,
+            executor_id=executor.id,
+            text=body,
+            status="pending",
+            created_at=self.clock.now(),
+        )
+        self.session.add(answer)
+        self._change_status(appeal, ANSWER_PREPARING, executor, "submit_answer")
+        self._notify_moderators(appeal, f"Ответ по обращению {appeal.number} ждёт согласования.")
+        self.session.flush()
+        return answer
+
+    def request_clarification(self, executor, appeal_id: int, comment: str) -> Appeal:
+        appeal = self._assigned(executor, appeal_id, IN_PROGRESS)
+        comment = require_reason(comment)
+        appeal.resume_status = IN_PROGRESS
+        self._change_status(appeal, INFO_REQUESTED, executor, "request_clarification")
+        self._notify(
+            appeal.citizen_id,
+            appeal.id,
+            f"По обращению {appeal.number} исполнитель просит уточнение: {comment}",
+        )
+        return appeal
+
+    def decline(self, executor, appeal_id: int, reason: str) -> Appeal:
+        appeal = self._assigned(executor, appeal_id, IN_PROGRESS, FORWARDED)
+        reason = require_reason(reason)
+        appeal.executor_id = None
+        appeal.accepted_at = None
+        appeal.rejection_reason = reason
+        self._change_status(appeal, FORWARDED, executor, "decline")
+        self._notify_admins(appeal, f"Исполнитель вернул обращение {appeal.number}: {reason}")
+        return appeal
+
+    def review_queue(self, actor) -> list[Appeal]:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        return (
+            self.session.query(Appeal)
+            .filter(Appeal.status == ANSWER_PREPARING)
+            .order_by(Appeal.id)
+            .all()
+        )
+
+    def review_approve(self, actor, appeal_id: int) -> Appeal:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        appeal = self._require_status(appeal_id, ANSWER_PREPARING)
+        answer = self._pending_answer(appeal)
+        answer.status = "approved"
+        answer.reviewer_id = actor.id
+        answer.reviewed_at = self.clock.now()
+        self._change_status(appeal, APPROVED, actor, "review_approve")
+        self._change_status(appeal, ANSWERED, actor, "deliver_answer")
+        appeal.answered_at = self.clock.now()
+        self._notify(
+            appeal.citizen_id,
+            appeal.id,
+            f"По обращению {appeal.number} готов ответ:\n{answer.text}\nОцените результат: «Доволен» или «Не доволен».",
+        )
+        return appeal
+
+    def review_return(self, actor, appeal_id: int, comment: str) -> Appeal:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        comment = require_reason(comment)
+        appeal = self._require_status(appeal_id, ANSWER_PREPARING)
+        answer = self._pending_answer(appeal)
+        answer.status = "returned"
+        answer.reviewer_id = actor.id
+        answer.reviewer_comment = comment
+        answer.reviewed_at = self.clock.now()
+        self._change_status(appeal, IN_PROGRESS, actor, "review_return")
+        if appeal.executor_id:
+            self._notify(
+                appeal.executor_id,
+                appeal.id,
+                f"Ответ по обращению {appeal.number} возвращён на доработку: {comment}",
+            )
+        return appeal
+
+    def rate(self, citizen, appeal_id: int, satisfied: bool, comment: str | None = None) -> Appeal:
+        appeal = self.get_for_citizen(citizen, appeal_id)
+        if appeal.status != ANSWERED:
+            raise Conflict("Оценка доступна после ответа")
+        if appeal.satisfaction:
+            raise Conflict("Оценка уже сохранена")
+        note = None
+        if not satisfied:
+            note = require_reason(comment)
+        appeal.satisfaction = "satisfied" if satisfied else "unsatisfied"
+        appeal.satisfaction_comment = note
+        self._change_status(appeal, CLOSED, citizen, "rate")
+        appeal.closed_at = self.clock.now()
+        return appeal
+
+    def reassign(self, actor, appeal_id: int, executor_id: int) -> Appeal:
+        self.users.require_role(actor, ADMIN)
+        appeal = self._appeal(appeal_id)
+        if appeal.status in {REJECTED, CLOSED, ANSWERED}:
+            raise Conflict("Это обращение уже завершено")
+        executor = self.session.get(User, executor_id)
+        if executor is None or executor.role != EXECUTOR or executor.blocked:
+            raise NotFound("Исполнитель не найден")
+        appeal.executor_id = executor.id
+        appeal.accepted_at = None
+        self._change_status(appeal, FORWARDED, actor, "reassign")
+        self._notify(executor.id, appeal.id, f"Вам переназначено обращение {appeal.number}.")
+        self._notify(
+            appeal.citizen_id,
+            appeal.id,
+            f"Обращение {appeal.number} переадресовано другому исполнителю.",
+        )
+        return appeal
+
+    def _assigned(self, executor, appeal_id: int, *statuses: str) -> Appeal:
+        self.users.require_role(executor, EXECUTOR)
+        appeal = self._appeal(appeal_id)
+        if appeal.executor_id != executor.id or appeal.status not in statuses:
+            raise NotFound("Обращение не найдено в вашей очереди")
+        return appeal
+
+    def _pending_answer(self, appeal: Appeal) -> Answer:
+        answer = (
+            self.session.query(Answer)
+            .filter(Answer.appeal_id == appeal.id, Answer.status == "pending")
+            .one_or_none()
+        )
+        if answer is None:
+            raise Conflict("Нет ответа на согласовании")
+        return answer
+
+    def _notify_admins(self, appeal: Appeal, text: str) -> None:
+        admins = self.session.query(User).filter(User.role == ADMIN, User.blocked.is_(False)).all()
+        for admin in admins:
+            self._notify(admin.id, appeal.id, text)
 
     def _appeal(self, appeal_id: int) -> Appeal:
         appeal = self.session.get(Appeal, appeal_id)
