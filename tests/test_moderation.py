@@ -4,9 +4,9 @@ import pytest
 
 from maxbot.appeals import INFO_REQUESTED, IN_PROGRESS, NEW, REJECTED, Appeals
 from maxbot.clock import FrozenClock
-from maxbot.db import AuditLog, Database, Notification, seed
+from maxbot.db import AuditLog, Database, Notification, Route, seed
 from maxbot.errors import Conflict, PermissionDenied, ValidationError
-from maxbot.users import MODERATOR, Users
+from maxbot.users import EXECUTOR, MODERATOR, Users
 
 
 @pytest.fixture
@@ -51,8 +51,13 @@ def test_queue_filter_card_and_approve(env):
     assert shown["description"] == "Яма у остановки"
     audit = session.query(AuditLog).filter_by(action="pd_view").one()
     assert "Иванова" not in audit.details
+    executor = appeals.users.upsert(30, 30, "Илья", "ilya")
+    executor.role = EXECUTOR
+    session.add(Route(subcategory_id=first.subcategory_id, executor_id=executor.id, active=True))
+    session.flush()
     appeals.approve(moderator, first.id)
     assert first.status == IN_PROGRESS
+    assert first.executor_id == executor.id
     assert session.query(Notification).filter_by(user_id=citizen.id, appeal_id=first.id).count() >= 2
     with pytest.raises(Conflict):
         appeals.approve(moderator, first.id)
