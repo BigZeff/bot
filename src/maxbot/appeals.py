@@ -31,6 +31,7 @@ ANSWERED = "ответ дан"
 CLOSED = "закрыто"
 FORWARDED = "переадресовано"
 LOAD_STATUSES = (IN_PROGRESS, INFO_REQUESTED, ANSWER_PREPARING, APPROVED, FORWARDED)
+ESCALATION_STATUSES = (NEW, IN_PROGRESS, INFO_REQUESTED, ANSWER_PREPARING, APPROVED, FORWARDED)
 MAX_FILES = 5
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -207,6 +208,8 @@ class Appeals:
             )
             return appeal
         appeal.executor_id = executor.id
+        appeal.first_reaction_due_at = self.clock.now() + timedelta(days=self._reaction_days())
+        appeal.first_reaction_notified_at = None
         self._change_status(appeal, IN_PROGRESS, actor, "approve")
         self._notify(appeal.citizen_id, appeal.id, f"Обращение {appeal.number} переведено в статус «в работе».")
         self._notify(executor.id, appeal.id, f"Вам назначено обращение {appeal.number}.")
@@ -474,6 +477,8 @@ class Appeals:
             raise NotFound("Исполнитель не найден")
         appeal.executor_id = executor.id
         appeal.accepted_at = None
+        appeal.first_reaction_due_at = self.clock.now() + timedelta(days=self._reaction_days())
+        appeal.first_reaction_notified_at = None
         self._change_status(appeal, FORWARDED, actor, "reassign")
         self._notify(executor.id, appeal.id, f"Вам переназначено обращение {appeal.number}.")
         self._notify(
@@ -505,6 +510,95 @@ class Appeals:
         for admin in admins:
             self._notify(admin.id, appeal.id, text)
 
+    def _reaction_days(self) -> int:
+        settings = self.session.get(RuntimeSettings, 1)
+        return settings.first_reaction_days if settings else 3
+
+    def set_deadlines(self, actor, response_days: int, first_reaction_days: int) -> RuntimeSettings:
+        self.users.require_role(actor, ADMIN)
+        if not 1 <= int(response_days) <= 365 or not 1 <= int(first_reaction_days) <= int(response_days):
+            raise ValidationError("Срок ответа от 1 до 365 дней, первая реакция не больше срока ответа")
+        settings = self.session.get(RuntimeSettings, 1)
+        settings.response_days = int(response_days)
+        settings.first_reaction_days = int(first_reaction_days)
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "settings_changed",
+            "settings",
+            1,
+            f"response_days={response_days};first_reaction_days={first_reaction_days}",
+        )
+        return settings
+
+    def add_category(self, actor, title: str) -> Category:
+        self.users.require_role(actor, ADMIN)
+        cleaned = " ".join(title.split())
+        if len(cleaned) < 3:
+            raise ValidationError("Название категории слишком короткое")
+        if self.find_category(cleaned) is not None:
+            raise Conflict("Такая категория уже есть")
+        position = self.session.query(Category).count() + 1
+        category = Category(title=cleaned, active=True, position=position)
+        self.session.add(category)
+        self.session.flush()
+        write_audit(self.session, self.clock, actor.id, "category_changed", "category", category.id, "active=true")
+        return category
+
+    def add_subcategory(self, actor, category_id: int, title: str) -> Subcategory:
+        self.users.require_role(actor, ADMIN)
+        if self.session.get(Category, category_id) is None:
+            raise NotFound("Категория не найдена")
+        cleaned = " ".join(title.split())
+        if len(cleaned) < 3:
+            raise ValidationError("Название подкатегории слишком короткое")
+        position = (
+            self.session.query(Subcategory).filter(Subcategory.category_id == category_id).count() + 1
+        )
+        subcategory = Subcategory(category_id=category_id, title=cleaned, active=True, position=position)
+        self.session.add(subcategory)
+        self.session.flush()
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "category_changed",
+            "subcategory",
+            subcategory.id,
+            f"category_id={category_id}",
+        )
+        return subcategory
+
+    def set_category_active(self, actor, category_id: int, active: bool) -> Category:
+        self.users.require_role(actor, ADMIN)
+        category = self.session.get(Category, category_id)
+        if category is None:
+            raise NotFound("Категория не найдена")
+        category.active = active
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "category_changed",
+            "category",
+            category.id,
+            f"active={str(active).lower()}",
+        )
+        return category
+
+    def list_audit(self, actor, offset: int = 0, limit: int = 10) -> list:
+        self.users.require_role(actor, ADMIN)
+        from maxbot.db import AuditLog
+
+        return (
+            self.session.query(AuditLog)
+            .order_by(AuditLog.id.desc())
+            .offset(max(offset, 0))
+            .limit(min(max(limit, 1), 10))
+            .all()
+        )
+
     def _appeal(self, appeal_id: int) -> Appeal:
         appeal = self.session.get(Appeal, appeal_id)
         if appeal is None:
@@ -520,10 +614,11 @@ class Appeals:
     def _change_status(self, appeal: Appeal, status: str, actor, action: str) -> None:
         previous = appeal.status
         appeal.status = status
+        actor_id = None if actor is None else actor.id
         write_audit(
             self.session,
             self.clock,
-            actor.id,
+            actor_id,
             "status_changed",
             "appeal",
             appeal.id,
