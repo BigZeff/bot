@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import json
+
 from maxbot.clock import Clock, as_moscow, format_date
 from maxbot.db import (
     Answer,
@@ -431,6 +433,10 @@ class Appeals:
             appeal.citizen_id,
             appeal.id,
             f"По обращению {appeal.number} готов ответ:\n{answer.text}\nОцените результат: «Доволен» или «Не доволен».",
+            [
+                [{"type": "callback", "text": "Доволен", "payload": f"rate:yes:{appeal.id}"}],
+                [{"type": "callback", "text": "Не доволен", "payload": f"rate:no:{appeal.id}"}],
+            ],
         )
         return appeal
 
@@ -647,12 +653,13 @@ class Appeals:
         counter.last_value += 1
         return f"{year}-{counter.last_value:04d}"
 
-    def _notify(self, user_id: int, appeal_id: int | None, text: str) -> None:
+    def _notify(self, user_id: int, appeal_id: int | None, text: str, buttons=None) -> None:
         self.session.add(
             Notification(
                 user_id=user_id,
                 appeal_id=appeal_id,
                 text=text,
+                buttons_json=json.dumps(buttons, ensure_ascii=False) if buttons else None,
                 created_at=self.clock.now(),
                 sent_at=None,
             )
@@ -672,6 +679,7 @@ class Appeals:
                 moderator.id,
                 appeal.id,
                 f"Новое обращение {appeal.number} ожидает модерации.",
+                [[{"type": "callback", "text": "Открыть", "payload": f"open:{appeal.id}"}]],
             )
 
     def _notify_moderators(self, appeal: Appeal, text: str) -> None:
