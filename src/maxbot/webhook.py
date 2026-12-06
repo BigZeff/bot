@@ -46,7 +46,7 @@ def process_update(session, messenger, update: dict, storage=None, initial_admin
 def secrets_match(provided: str, expected: str | None) -> bool:
     if not expected:
         return False
-    return provided == expected
+    return hmac.compare_digest(provided or "", expected)
 
 
 def serve_webhook(settings, database, client: MaxClient) -> None:

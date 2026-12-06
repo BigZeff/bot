@@ -12,6 +12,7 @@ def test_missing_or_wrong_secret_is_rejected():
     assert not secrets_match("same", "other")
     assert not secrets_match("same", None)
     assert not secrets_match("", "same")
+    assert not secrets_match("ab", "a")
 
 
 def test_webhook_http_checks_secret_header():
