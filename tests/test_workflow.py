@@ -121,3 +121,22 @@ def test_decline_clarification_and_reassign(env):
     appeals.accept(busy, appeal.id)
     assert appeal.status == IN_PROGRESS
     assert appeals.executor_load(busy) == 1
+
+
+def test_equal_load_prefers_smaller_user_id(env):
+    _session, appeals, citizen, moderator, admin, sub, light, busy = env
+    other = appeals.subcategories(sub.category_id)[1]
+    appeals.set_route(admin, other.id, busy.id, True)
+    appeals.set_route(admin, other.id, light.id, True)
+    appeal = appeals.create(
+        citizen,
+        other.category_id,
+        other.id,
+        "Вторая яма",
+        "г. Кострома, ул. Советская, 8",
+        None,
+        [],
+    )
+    appeals.approve(moderator, appeal.id)
+    assert appeal.executor_id == light.id
+    assert light.id < busy.id

@@ -292,7 +292,7 @@ class Appeals:
                 .count()
             )
 
-        return min(candidates, key=lambda user: load(user))
+        return min(candidates, key=lambda user: (load(user), user.id))
 
     def set_route(self, actor, subcategory_id: int, executor_id: int, active: bool = True) -> Route:
         self.users.require_role(actor, ADMIN)
