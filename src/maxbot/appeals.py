@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from maxbot.clock import Clock, format_date
+from maxbot.clock import Clock, as_moscow, format_date
 from maxbot.db import (
     Appeal,
     Attachment,
@@ -72,7 +72,7 @@ class Appeals:
         settings = self.session.get(RuntimeSettings, 1)
         days = settings.response_days if settings else 30
         appeal = Appeal(
-            number=self._next_number(now.year),
+            number=self._next_number(as_moscow(now).year),
             citizen_id=citizen.id,
             category_id=category.id,
             subcategory_id=subcategory.id,

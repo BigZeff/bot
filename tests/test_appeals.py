@@ -111,6 +111,19 @@ def test_submission_rejects_bad_card(env):
         appeals.get_for_citizen(stranger, created.id)
 
 
+def test_number_uses_moscow_new_year(env):
+    session, users, _appeals, _citizen = env
+    clock = FrozenClock(datetime(2026, 12, 31, 22, 0, tzinfo=timezone.utc))
+    local = Appeals(session, clock)
+    citizen = users.upsert(12, 12, "Борис", "boris")
+    users.give_consent(citizen)
+    users.save_profile(citizen, "Борисов Борис", "г. Кострома, ул. Мира, 2", "+79001112244", "boris@example.com")
+    roads = local.find_category("Дороги и транспорт")
+    sub = local.subcategories(roads.id)[0]
+    created = local.create(citizen, roads.id, sub.id, "Новогодняя яма", "г. Кострома, ул. Мира, 2", None, [])
+    assert created.number == "2027-0001"
+
+
 def test_inactive_category_is_hidden(env):
     session, _users, appeals, citizen = env
     roads = appeals.find_category("Дороги и транспорт")
