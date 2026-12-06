@@ -14,11 +14,14 @@ from maxbot.db import (
     RuntimeSettings,
     Subcategory,
 )
-from maxbot.errors import NotFound, PermissionDenied, ValidationError
-from maxbot.users import Users, write_audit
-from maxbot.validation import normalize_address, normalize_description
+from maxbot.errors import Conflict, NotFound, PermissionDenied, ValidationError
+from maxbot.users import ADMIN, MODERATOR, Users, write_audit
+from maxbot.validation import normalize_address, normalize_description, require_reason
 
 NEW = "новое"
+IN_PROGRESS = "в работе"
+REJECTED = "отклонено"
+INFO_REQUESTED = "запрошена информация"
 MAX_FILES = 5
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -134,6 +137,137 @@ class Appeals:
         self.users.require_consent(citizen)
         return appeal
 
+    def moderation_queue(self, actor, category_id: int | None = None, created_from=None, created_to=None):
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        query = self.session.query(Appeal).filter(Appeal.status == NEW)
+        if category_id is not None:
+            query = query.filter(Appeal.category_id == category_id)
+        if created_from is not None:
+            query = query.filter(Appeal.created_at >= created_from)
+        if created_to is not None:
+            query = query.filter(Appeal.created_at <= created_to)
+        return query.order_by(Appeal.id).all()
+
+    def card(self, actor, appeal_id: int) -> dict:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        appeal = self._appeal(appeal_id)
+        from maxbot.db import User
+
+        citizen = self.session.get(User, appeal.citizen_id)
+        profile = self.users.profile_of(citizen)
+        category = self.session.get(Category, appeal.category_id)
+        subcategory = self.session.get(Subcategory, appeal.subcategory_id)
+        files = self.session.query(Attachment).filter(Attachment.appeal_id == appeal.id).all()
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "pd_view",
+            "appeal",
+            appeal.id,
+            "fields=full_name,address",
+        )
+        return {
+            "number": appeal.number,
+            "status": appeal.status,
+            "full_name": profile.full_name if profile else "",
+            "category": category.title,
+            "subcategory": subcategory.title,
+            "description": appeal.description,
+            "supplement": appeal.supplement_text or "",
+            "address": appeal.address,
+            "event_at": appeal.event_at,
+            "attachments": [item.filename for item in files],
+        }
+
+    def approve(self, actor, appeal_id: int) -> Appeal:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        appeal = self._require_status(appeal_id, NEW)
+        self._change_status(appeal, IN_PROGRESS, actor, "approve")
+        self._notify(appeal.citizen_id, appeal.id, f"Обращение {appeal.number} переведено в статус «в работе».")
+        return appeal
+
+    def reject(self, actor, appeal_id: int, reason: str) -> Appeal:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        reason = require_reason(reason)
+        appeal = self._require_status(appeal_id, NEW)
+        appeal.rejection_reason = reason
+        self._change_status(appeal, REJECTED, actor, "reject")
+        self._notify(
+            appeal.citizen_id,
+            appeal.id,
+            f"Обращение {appeal.number} отклонено. Причина: {reason}",
+        )
+        return appeal
+
+    def request_info(self, actor, appeal_id: int, comment: str) -> Appeal:
+        self.users.require_role(actor, MODERATOR, ADMIN)
+        comment = require_reason(comment)
+        appeal = self._require_status(appeal_id, NEW)
+        appeal.resume_status = appeal.status
+        self._change_status(appeal, INFO_REQUESTED, actor, "request_info")
+        self._notify(
+            appeal.citizen_id,
+            appeal.id,
+            f"По обращению {appeal.number} нужно дополнение: {comment}",
+        )
+        return appeal
+
+    def supplement(self, citizen, appeal_id: int, text: str, files: list[dict] | None = None) -> Appeal:
+        appeal = self.get_for_citizen(citizen, appeal_id)
+        if appeal.status != INFO_REQUESTED:
+            raise Conflict("Дополнение принимается, только когда его запросили")
+        extra = normalize_description(text)
+        combined = f"{appeal.supplement_text}\n{extra}".strip() if appeal.supplement_text else extra
+        if len(combined) > 2000:
+            raise ValidationError("Дополнение не длиннее 2000 символов")
+        existing = self.session.query(Attachment).filter(Attachment.appeal_id == appeal.id).count()
+        stored = self._checked_files(files or [])
+        if existing + len(stored) > MAX_FILES:
+            raise ValidationError("Можно приложить не больше 5 файлов")
+        appeal.supplement_text = combined
+        now = self.clock.now()
+        for item in stored:
+            self.session.add(
+                Attachment(
+                    appeal_id=appeal.id,
+                    storage_key=item["key"],
+                    filename=item["filename"],
+                    content_type=item["content_type"],
+                    size=item["size"],
+                    created_at=now,
+                )
+            )
+        self._change_status(appeal, appeal.resume_status or NEW, citizen, "supplement")
+        appeal.resume_status = None
+        self._notify_moderators(appeal, f"Гражданин дополнил обращение {appeal.number}.")
+        return appeal
+
+    def _appeal(self, appeal_id: int) -> Appeal:
+        appeal = self.session.get(Appeal, appeal_id)
+        if appeal is None:
+            raise NotFound("Обращение не найдено")
+        return appeal
+
+    def _require_status(self, appeal_id: int, status: str) -> Appeal:
+        appeal = self._appeal(appeal_id)
+        if appeal.status != status:
+            raise Conflict("Действие не подходит к текущему статусу обращения")
+        return appeal
+
+    def _change_status(self, appeal: Appeal, status: str, actor, action: str) -> None:
+        previous = appeal.status
+        appeal.status = status
+        write_audit(
+            self.session,
+            self.clock,
+            actor.id,
+            "status_changed",
+            "appeal",
+            appeal.id,
+            f"action={action};from={previous};to={status}",
+        )
+
     def _checked_files(self, files: list[dict]) -> list[dict]:
         if len(files) > MAX_FILES:
             raise ValidationError("Можно приложить не больше 5 файлов")
@@ -182,3 +316,12 @@ class Appeals:
                 appeal.id,
                 f"Новое обращение {appeal.number} ожидает модерации.",
             )
+
+    def _notify_moderators(self, appeal: Appeal, text: str) -> None:
+        from maxbot.db import User
+
+        moderators = (
+            self.session.query(User).filter(User.role == MODERATOR, User.blocked.is_(False)).all()
+        )
+        for moderator in moderators:
+            self._notify(moderator.id, appeal.id, text)
