@@ -16,7 +16,7 @@ from maxbot.db import (
 )
 from maxbot.errors import Conflict, NotFound, PermissionDenied, ValidationError
 from maxbot.users import ADMIN, MODERATOR, Users, write_audit
-from maxbot.validation import normalize_address, normalize_description
+from maxbot.validation import normalize_address, normalize_description, require_reason
 
 NEW = "новое"
 IN_PROGRESS = "в работе"
@@ -189,8 +189,7 @@ class Appeals:
 
     def reject(self, actor, appeal_id: int, reason: str) -> Appeal:
         self.users.require_role(actor, MODERATOR, ADMIN)
-        if reason is None or reason == "":
-            raise ValidationError("Укажите причину отклонения")
+        reason = require_reason(reason)
         appeal = self._require_status(appeal_id, NEW)
         appeal.rejection_reason = reason
         self._change_status(appeal, REJECTED, actor, "reject")
@@ -203,8 +202,7 @@ class Appeals:
 
     def request_info(self, actor, appeal_id: int, comment: str) -> Appeal:
         self.users.require_role(actor, MODERATOR, ADMIN)
-        if comment is None or comment == "":
-            raise ValidationError("Напишите, чего не хватает в обращении")
+        comment = require_reason(comment)
         appeal = self._require_status(appeal_id, NEW)
         appeal.resume_status = appeal.status
         self._change_status(appeal, INFO_REQUESTED, actor, "request_info")

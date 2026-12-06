@@ -53,8 +53,8 @@ def normalize_description(value: str) -> str:
     return cleaned
 
 
-def require_reason(value: str) -> str:
-    cleaned = value.strip()
+def require_reason(value: str | None) -> str:
+    cleaned = (value or "").strip()
     if not cleaned:
         raise ValidationError("Укажите причину, пустое сообщение не принимается")
     if len(cleaned) > 2000:

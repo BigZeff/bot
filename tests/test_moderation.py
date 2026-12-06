@@ -78,3 +78,13 @@ def test_reject_and_supplement(env):
     assert another.description == "Темно во дворе"
     assert another.supplement_text == "Добавил подробности"
     assert appeals.moderation_queue(moderator)[-1].id == another.id
+
+
+def test_whitespace_reason_is_rejected(env):
+    _session, appeals, citizen, moderator, roads, _housing = env
+    appeal = _submit(appeals, citizen, roads)
+    with pytest.raises(ValidationError):
+        appeals.reject(moderator, appeal.id, "   \n")
+    with pytest.raises(ValidationError):
+        appeals.request_info(moderator, appeal.id, "  ")
+    assert appeal.status == NEW
