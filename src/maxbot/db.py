@@ -65,6 +65,71 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Subcategory(Base):
+    __tablename__ = "subcategories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class NumberCounter(Base):
+    __tablename__ = "number_counters"
+
+    year: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_value: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Appeal(Base):
+    __tablename__ = "appeals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    number: Mapped[str] = mapped_column(String(32), unique=True)
+    citizen_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
+    subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
+    description: Mapped[str] = mapped_column(Text)
+    address: Mapped[str] = mapped_column(String(500))
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(64), index=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Attachment(Base):
+    __tablename__ = "attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    appeal_id: Mapped[int] = mapped_column(ForeignKey("appeals.id"), index=True)
+    storage_key: Mapped[str] = mapped_column(String(512))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(128))
+    size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    appeal_id: Mapped[int | None] = mapped_column(ForeignKey("appeals.id"), nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Database:
     def __init__(self, url: str) -> None:
         kwargs: dict = {"future": True}
@@ -103,3 +168,54 @@ def seed(session) -> None:
             )
         )
         session.flush()
+    if session.query(Category).count() == 0:
+        for position, (title, subs) in enumerate(DEFAULT_CATALOG, start=1):
+            category = Category(title=title, active=True, position=position)
+            session.add(category)
+            session.flush()
+            for sub_position, sub_title in enumerate(subs, start=1):
+                session.add(
+                    Subcategory(
+                        category_id=category.id,
+                        title=sub_title,
+                        active=True,
+                        position=sub_position,
+                    )
+                )
+        session.flush()
+
+
+DEFAULT_CATALOG = [
+    (
+        "Городские события и инфраструктура",
+        ["Организация мероприятия", "Повреждение городской инфраструктуры", "Освещение"],
+    ),
+    (
+        "Дороги и транспорт",
+        ["Ямы и покрытие", "Общественный транспорт", "Светофоры и знаки", "Парковки"],
+    ),
+    (
+        "Благоустройство и общественные пространства",
+        ["Дворы", "Парки и скверы", "Детские площадки", "Уборка территории"],
+    ),
+    (
+        "ЖКХ и коммунальные сети",
+        ["Водоснабжение", "Отопление", "Электроснабжение", "Вывоз мусора"],
+    ),
+    (
+        "Строительство и земельные вопросы",
+        ["Незаконная стройка", "Землепользование", "Капитальный ремонт"],
+    ),
+    (
+        "Экология и зелёные насаждения",
+        ["Вырубка деревьев", "Загрязнение", "Озеленение"],
+    ),
+    (
+        "Правонарушения и безопасность",
+        ["Общественный порядок", "Безопасность во дворе", "Бездомные животные"],
+    ),
+    (
+        "Социальная инфраструктура и городские сервисы",
+        ["Образование", "Здравоохранение", "Социальная поддержка", "МФЦ и госуслуги"],
+    ),
+]
