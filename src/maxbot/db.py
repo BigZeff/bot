@@ -23,7 +23,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     max_user_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
     max_chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    username: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(32), default="citizen", index=True)
     blocked: Mapped[bool] = mapped_column(Boolean, default=False)

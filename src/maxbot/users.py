@@ -41,7 +41,7 @@ class Users:
                 max_user_id=max_user_id,
                 max_chat_id=chat_id,
                 display_name=name,
-                username=self._clean_username(username),
+                username=None,
                 role=CITIZEN,
                 blocked=False,
                 consent_at=None,
@@ -49,6 +49,7 @@ class Users:
                 created_at=self.clock.now(),
             )
             self.session.add(user)
+            self._claim_username(user, username)
             self.session.flush()
             write_audit(self.session, self.clock, user.id, "user_registered", "user", user.id, "role=citizen")
         else:
@@ -56,9 +57,7 @@ class Users:
                 user.max_chat_id = chat_id
             if name:
                 user.display_name = name
-            cleaned = self._clean_username(username)
-            if cleaned:
-                user.username = cleaned
+            self._claim_username(user, username)
         self.bootstrap_admin()
         return user
 
@@ -211,6 +210,16 @@ class Users:
         )
         if others < 1:
             raise Conflict("Нельзя оставить систему без администратора")
+
+    def _claim_username(self, user: User, username: str | None) -> None:
+        cleaned = self._clean_username(username)
+        if not cleaned or cleaned == user.username:
+            return
+        query = self.session.query(User).filter(User.username == cleaned)
+        if user.id is not None:
+            query = query.filter(User.id != user.id)
+        if query.one_or_none() is None:
+            user.username = cleaned
 
     @staticmethod
     def _clean_username(username: str | None) -> str | None:

@@ -83,6 +83,16 @@ def test_admin_assigns_role_by_username_and_cannot_remove_last_admin(env):
         users.list_users(citizen)
 
 
+def test_duplicate_username_is_not_stolen(env):
+    session, users = env
+    first = users.upsert(1, 1, "Один", "same")
+    second = users.upsert(2, 2, "Два", "@Same")
+    assert first.username == "same"
+    assert second.username is None
+    assert users.find(username="same").id == first.id
+    session.commit()
+
+
 def test_demoted_initial_admin_is_not_promoted_again(env):
     session, users = env
     admin = users.upsert(100, 100, "Админ", "boss")
@@ -94,3 +104,4 @@ def test_demoted_initial_admin_is_not_promoted_again(env):
     again = Users(session, users.clock, initial_admin_max_id=100)
     again.bootstrap_admin()
     assert admin.role == CITIZEN
+    assert spare.role == ADMIN
