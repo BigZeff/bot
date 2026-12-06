@@ -114,6 +114,10 @@ class Appeal(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     satisfaction: Mapped[str | None] = mapped_column(String(32), nullable=True)
     satisfaction_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    first_reaction_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_reaction_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deadline_warning_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Attachment(Base):
