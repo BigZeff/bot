@@ -51,9 +51,11 @@ class Dialog:
             self._ack(update)
             return
         self._ack(update)
-        self._deliver()
-        for user_id, text, buttons in self._pending:
-            self.messenger.send(user_id, text, buttons)
+        try:
+            self._deliver()
+        finally:
+            for user_id, text, buttons in self._pending:
+                self.messenger.send(user_id, text, buttons)
 
     def _route(self, user, incoming: dict) -> None:
         payload = incoming["payload"]

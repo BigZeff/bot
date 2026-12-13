@@ -106,6 +106,23 @@ def test_reply_is_sent_when_callback_ack_fails(bot):
     assert any("не может принять" in item["text"] for item in messenger.outgoing)
 
 
+def test_chat_reply_survives_notification_failure(bot):
+    session, dialog, messenger = bot
+
+    def broken(callback_id, notification=None, text=None, buttons=None):
+        raise RuntimeError("api")
+
+    def boom():
+        raise RuntimeError("deliver")
+
+    messenger.answer_callback = broken
+    dialog.handle(started())
+    dialog._deliver = boom
+    with pytest.raises(RuntimeError, match="deliver"):
+        dialog.handle(pressed(10, "consent:no"))
+    assert any("не может принять" in item["text"] for item in messenger.outgoing)
+
+
 def test_callback_reply_is_delivered_once(bot):
     session, dialog, messenger = bot
     dialog.handle(started())
