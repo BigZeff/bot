@@ -12,14 +12,18 @@ class MemoryMessenger:
     def __init__(self, fail_files=False):
         self.outgoing = []
         self.callbacks = []
+        self.callback_replies = []
         self.files = []
         self.fail_files = fail_files
 
     def send(self, user_id, text, buttons=None):
         self.outgoing.append({"user_id": user_id, "text": text, "buttons": buttons or []})
 
-    def answer_callback(self, callback_id, notification=None):
+    def answer_callback(self, callback_id, notification=None, text=None, buttons=None):
         self.callbacks.append(callback_id)
+        self.callback_replies.append(text)
+        if text:
+            self.outgoing.append({"user_id": None, "text": text, "buttons": buttons or []})
 
     def send_file(self, user_id, filename, data, caption):
         if self.fail_files:
@@ -88,6 +92,28 @@ def bot():
     messenger = MemoryMessenger()
     dialog = Dialog(session, messenger, clock=clock, storage=MemoryStorage())
     return session, dialog, messenger
+
+
+def test_reply_is_sent_when_callback_ack_fails(bot):
+    session, dialog, messenger = bot
+
+    def broken(callback_id, notification=None, text=None, buttons=None):
+        raise RuntimeError("api")
+
+    messenger.answer_callback = broken
+    dialog.handle(started())
+    dialog.handle(pressed(10, "consent:no"))
+    assert any("не может принять" in item["text"] for item in messenger.outgoing)
+
+
+def test_callback_reply_is_delivered_once(bot):
+    session, dialog, messenger = bot
+    dialog.handle(started())
+    dialog.handle(pressed(10, "consent:no"))
+    replies = [text for text in messenger.callback_replies if text and "не может принять" in text]
+    shown = [item["text"] for item in messenger.outgoing if "не может принять" in item["text"]]
+    assert replies == ["Без согласия на обработку персональных данных бот не может принять обращение."]
+    assert shown == replies
 
 
 def test_refusing_consent_blocks_profile(bot):

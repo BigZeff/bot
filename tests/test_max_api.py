@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 import ssl
 from pathlib import Path
 
@@ -57,6 +58,28 @@ def test_ssl_context_trusts_more_than_the_default_store():
 def test_long_poll_socket_waits_longer_than_the_server_hold():
     assert socket_timeout_for("https://platform-api2.max.ru/updates?timeout=30&limit=100") == 45
     assert socket_timeout_for("https://platform-api2.max.ru/messages?user_id=1") == 40
+
+
+def test_callback_answer_always_has_message_or_notification():
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append(json.loads(body.decode()))
+        return 200, {}
+
+    client = MaxClient("token", "https://platform-api2.max.ru", transport)
+    client.answer_callback("cb-1")
+    client.answer_callback(
+        "cb-2",
+        None,
+        "Без согласия бот не примет обращение.",
+        [[{"type": "callback", "text": "Согласен", "payload": "consent:yes"}]],
+    )
+    assert calls[0] == {"notification": ""}
+    assert "notification" not in calls[1]
+    assert calls[1]["message"]["text"].startswith("Без согласия")
+    assert calls[1]["message"]["attachments"][0]["type"] == "inline_keyboard"
+    assert calls[1]["message"]["attachments"][0]["payload"]["buttons"][0][0]["payload"] == "consent:yes"
 
 
 def test_send_file_falls_back_when_upload_is_unavailable():
