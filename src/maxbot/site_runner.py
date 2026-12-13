@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from maxbot.max_api import MaxClient
@@ -28,6 +29,7 @@ def run_site_bot(settings) -> None:
                 page = client.get_updates(marker=marker, timeout=30, types=UPDATE_TYPES)
             except Exception:
                 logger.exception("updates failed")
+                time.sleep(2)
                 continue
             marker = page.get("marker", marker)
             for update in page.get("updates") or []:

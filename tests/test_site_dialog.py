@@ -1,6 +1,8 @@
 import json
 import sys
 
+import pytest
+
 from maxbot.notify_text import deliver_outbox, render_notification
 from maxbot.site_client import SiteClient
 from maxbot.site_dialog import SiteDialog
@@ -257,6 +259,33 @@ def test_site_client_reads_bridge_protocol(tmp_path):
         assert client.meta() == {"op": "meta"}
     finally:
         client.close()
+
+
+def test_updates_failure_waits_before_retry(monkeypatch):
+    from maxbot.site_runner import run_site_bot
+
+    class Client:
+        def get_updates(self, **kwargs):
+            raise RuntimeError("network")
+
+    class Site:
+        def close(self):
+            return None
+
+    monkeypatch.setattr("maxbot.site_runner.MaxClient", lambda *args, **kwargs: Client())
+    monkeypatch.setattr("maxbot.site_runner.SiteClient", lambda root: Site())
+    monkeypatch.setattr("maxbot.site_runner.SiteDialog", lambda *args, **kwargs: None)
+    monkeypatch.setattr("maxbot.site_runner.DialogStore", lambda path: None)
+    monkeypatch.setattr("maxbot.site_runner.MaxMessenger", lambda client: None)
+
+    def stop(seconds):
+        assert seconds == 2
+        raise SystemExit
+
+    monkeypatch.setattr("maxbot.site_runner.time.sleep", stop)
+    settings = type("S", (), {"max_bot_token": "t", "max_api_base": "https://example", "appeals_root": "x"})()
+    with pytest.raises(SystemExit):
+        run_site_bot(settings)
 
 
 def test_bridge_does_not_print_secrets():
