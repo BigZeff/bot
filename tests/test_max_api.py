@@ -51,6 +51,7 @@ def test_ssl_context_trusts_more_than_the_default_store():
     default = ssl.create_default_context()
     extra = max_ssl_context()
     assert extra.cert_store_stats()["x509_ca"] > default.cert_store_stats()["x509_ca"]
+    assert extra is max_ssl_context()
 
 
 def test_long_poll_socket_waits_longer_than_the_server_hold():

@@ -108,11 +108,17 @@ def socket_timeout_for(url: str) -> float:
     return 40
 
 
+_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
 def max_ssl_context() -> ssl.SSLContext:
-    context = ssl.create_default_context()
-    if _EXTRA_CA.is_file():
-        context.load_verify_locations(cafile=str(_EXTRA_CA))
-    return context
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        context = ssl.create_default_context()
+        if _EXTRA_CA.is_file():
+            context.load_verify_locations(cafile=str(_EXTRA_CA))
+        _SSL_CONTEXT = context
+    return _SSL_CONTEXT
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None):
