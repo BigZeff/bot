@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import ssl
 import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from maxbot.errors import ConfigError, MaxApiError
+
+# Корень НУЦ Минцифры. platform-api2.max.ru выпускает сертификат от этого УЦ,
+# в стандартном наборе Mozilla его нет. Отпечаток SHA-256 сверяется тестом.
+_EXTRA_CA = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.crt"
 
 
 class MaxClient:
@@ -91,10 +97,30 @@ class MaxClient:
         return payload if isinstance(payload, dict) else {}
 
 
+def socket_timeout_for(url: str) -> float:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.path.rstrip("/").endswith("/updates"):
+        raw = urllib.parse.parse_qs(parsed.query).get("timeout", ["30"])[0]
+        try:
+            return float(raw) + 15
+        except ValueError:
+            return 45
+    return 40
+
+
+def max_ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    if _EXTRA_CA.is_file():
+        context.load_verify_locations(cafile=str(_EXTRA_CA))
+    return context
+
+
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None):
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=40) as response:
+        with urllib.request.urlopen(
+            request, timeout=socket_timeout_for(url), context=max_ssl_context()
+        ) as response:
             return response.status, _decode(response.read())
     except urllib.error.HTTPError as exc:
         return exc.code, _decode(exc.read())
