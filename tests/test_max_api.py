@@ -1,7 +1,12 @@
+import base64
+import hashlib
+import ssl
+from pathlib import Path
+
 import pytest
 
 from maxbot.errors import MaxApiError
-from maxbot.max_api import MaxClient
+from maxbot.max_api import MaxClient, _EXTRA_CA, max_ssl_context, socket_timeout_for
 
 
 def test_send_message_uses_authorization_header_and_keyboard():
@@ -33,6 +38,24 @@ def test_api_error_does_not_include_token():
     with pytest.raises(MaxApiError) as caught:
         client.get_updates()
     assert "super-secret-token" not in str(caught.value)
+
+
+def test_bundled_russian_root_matches_published_fingerprint():
+    text = Path(_EXTRA_CA).read_text(encoding="utf-8")
+    der = base64.b64decode("".join(line.strip() for line in text.splitlines() if not line.startswith("-----")))
+    digest = hashlib.sha256(der).hexdigest()
+    assert digest == "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
+
+
+def test_ssl_context_trusts_more_than_the_default_store():
+    default = ssl.create_default_context()
+    extra = max_ssl_context()
+    assert extra.cert_store_stats()["x509_ca"] > default.cert_store_stats()["x509_ca"]
+
+
+def test_long_poll_socket_waits_longer_than_the_server_hold():
+    assert socket_timeout_for("https://platform-api2.max.ru/updates?timeout=30&limit=100") == 45
+    assert socket_timeout_for("https://platform-api2.max.ru/messages?user_id=1") == 40
 
 
 def test_send_file_falls_back_when_upload_is_unavailable():
