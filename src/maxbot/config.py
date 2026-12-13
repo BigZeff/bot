@@ -45,6 +45,7 @@ class Settings:
     s3_access_key: str | None
     s3_secret_key: str | None
     s3_region: str
+    appeals_root: str | None
 
     def __repr__(self) -> str:
         return (
@@ -85,4 +86,5 @@ def load_settings(env: Env | None = None) -> Settings:
         s3_access_key=_text(source, "S3_ACCESS_KEY"),
         s3_secret_key=_text(source, "S3_SECRET_KEY"),
         s3_region=_text(source, "S3_REGION") or "us-east-1",
+        appeals_root=_text(source, "APPEALS_ROOT"),
     )

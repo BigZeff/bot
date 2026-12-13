@@ -45,15 +45,22 @@ src/maxbot/
   errors.py          ошибки, которые можно показать в чат
   db.py              модели SQLAlchemy и наполнение справочника
   validation.py      ФИО, телефон, email, описание, дата
-  services.py        роли, обращения, модерация, маршрутизация, аудит
+  users.py           роли, согласие, профиль
+  appeals.py         обращения, модерация, маршрутизация, аудит
   maintenance.py     эскалация, предупреждение о сроке, таймаут оценки
   stats.py           сводка и CSV
   storage.py         файлы: локальный каталог или S3-совместимое хранилище
   keyboards.py       кнопки, не больше 8 на экран
-  dialog.py          сценарии чата
+  dialog.py          сценарии чата на локальной базе
+  dialog_store.py    шаги диалога, когда источником является сайт
+  notify_text.py     тексты уведомлений из outbox сайта
+  site_client.py     процесс моста к сервисам сайта
+  site_dialog.py     сценарий жителя поверх сервисов сайта
+  site_runner.py     long polling в режиме сайта
   max_api.py         HTTPS-клиент platform-api2.max.ru
   webhook.py         приём Update и long polling
   __main__.py        точка входа
+bridge/site-bridge.mjs  вызов createServices() сайта, построчный JSON
 specs/               спецификации фич
 tests/               pytest
 ```
@@ -64,6 +71,7 @@ tests/               pytest
 - Сервисы не импортируют HTTP-клиент MAX. Доставка лежит в уведомлениях и `max_api.py`.
 - Входящий JSON MAX разбирается на границе (`dialog.py`, `webhook.py`).
 - Статусы обращения — ровно девять значений из требования 28. Переходы проверяет сервис.
+- Если задан `APPEALS_ROOT`, источником обращений является сайт `kostroma-appeals`: бот вызывает его сервисы через `bridge/site-bridge.mjs` и только доставляет `notifications`. Локальные сервисы бота в этом режиме не меняют статусы.
 
 ## Стиль
 
