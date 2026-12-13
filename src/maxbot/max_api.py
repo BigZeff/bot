@@ -32,10 +32,20 @@ class MaxClient:
             body["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
         return self._json("POST", "/messages", {"user_id": user_id}, body)
 
-    def answer_callback(self, callback_id: str, notification: str | None = None) -> dict:
-        body = {}
-        if notification:
-            body["notification"] = notification[:400]
+    def answer_callback(
+        self,
+        callback_id: str,
+        notification: str | None = None,
+        text: str | None = None,
+        buttons=None,
+    ) -> dict:
+        if text:
+            message: dict = {"text": text[:4000]}
+            if buttons:
+                message["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
+            body: dict = {"message": message}
+        else:
+            body = {"notification": (notification or "")[:400]}
         return self._json("POST", "/answers", {"callback_id": callback_id}, body)
 
     def get_updates(self, marker: int | None = None, timeout: int = 30, types: list[str] | None = None) -> dict:

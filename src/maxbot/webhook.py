@@ -23,8 +23,14 @@ class MaxMessenger:
     def send(self, user_id: int, text: str, buttons=None) -> None:
         self.client.send_message(user_id, text, buttons)
 
-    def answer_callback(self, callback_id: str, notification: str | None = None) -> None:
-        self.client.answer_callback(callback_id, notification)
+    def answer_callback(
+        self,
+        callback_id: str,
+        notification: str | None = None,
+        text: str | None = None,
+        buttons=None,
+    ) -> None:
+        self.client.answer_callback(callback_id, notification, text, buttons)
 
     def send_file(self, user_id: int, filename: str, data: bytes, caption: str) -> bool:
         return self.client.send_file(user_id, filename, data, caption)

@@ -51,9 +51,11 @@ class Dialog:
             self._ack(update)
             return
         self._ack(update)
-        self._deliver()
-        for user_id, text, buttons in self._pending:
-            self.messenger.send(user_id, text, buttons)
+        try:
+            self._deliver()
+        finally:
+            for user_id, text, buttons in self._pending:
+                self.messenger.send(user_id, text, buttons)
 
     def _route(self, user, incoming: dict) -> None:
         payload = incoming["payload"]
@@ -793,8 +795,25 @@ class Dialog:
             return
         callback = update.get("callback") or {}
         callback_id = callback.get("callback_id")
-        if callback_id and hasattr(self.messenger, "answer_callback"):
-            self.messenger.answer_callback(callback_id, None)
+        if not callback_id or not hasattr(self.messenger, "answer_callback"):
+            return
+        text = None
+        buttons = None
+        index = None
+        user_id = _user_id(update)
+        for position, item in enumerate(self._pending):
+            if item[0] == user_id:
+                text = item[1]
+                buttons = item[2]
+                index = position
+                break
+        try:
+            self.messenger.answer_callback(callback_id, None, text, buttons)
+        except Exception:
+            logger.exception("callback answer failed")
+            return
+        if index is not None:
+            self._pending.pop(index)
 
 
 def parse_update(update: dict) -> dict | None:
