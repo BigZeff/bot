@@ -24,10 +24,7 @@ def _load_dotenv() -> None:
         os.environ.setdefault(key.strip(), value.strip())
 
 
-def main() -> int:
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
-    _load_dotenv()
-    settings = load_settings()
+def _prepare_local(settings):
     os.makedirs("data", exist_ok=True)
     database = Database(settings.database_url)
     database.create_schema()
@@ -38,7 +35,22 @@ def main() -> int:
         session.commit()
     finally:
         session.close()
+    return database
+
+
+def main() -> int:
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    _load_dotenv()
+    settings = load_settings()
     if not settings.max_bot_token:
+        if settings.appeals_root:
+            print(
+                "MAX_BOT_TOKEN не задан. "
+                "Когда заказчик выдаст токен, добавьте его в окружение и запустите бота снова.",
+                flush=True,
+            )
+            return 0
+        _prepare_local(settings)
         print(
             "MAX_BOT_TOKEN не задан. Таблицы готовы. "
             "Когда заказчик выдаст токен, добавьте его в окружение и запустите бота снова.",
@@ -46,6 +58,7 @@ def main() -> int:
         )
         return 0
     print(f"Токен задан, режим {settings.bot_mode}.", flush=True)
+    database = None if settings.appeals_root else _prepare_local(settings)
     run_bot(settings, database)
     return 0
 
