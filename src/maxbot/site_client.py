@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -59,6 +60,10 @@ class SiteClient:
 
     def claim_notifications(self) -> list:
         return self._request({"op": "claim"})
+
+    def read_photo(self, name: str) -> bytes:
+        result = self._request({"op": "photo", "name": name}) or {}
+        return base64.b64decode(result.get("data") or "")
 
     def mark_notification(self, notification_id: int, error: str | None = None) -> None:
         self._request({

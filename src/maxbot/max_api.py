@@ -56,6 +56,22 @@ class MaxClient:
             query["types"] = ",".join(types)
         return self._json("GET", "/updates", query, None)
 
+    def send_images(self, user_id: int, text: str, images: list[tuple[str, bytes]]) -> dict:
+        attachments = []
+        for filename, data in images[:12]:
+            endpoint = self._json("POST", "/uploads", {"type": "image"}, None)
+            uploaded = self._upload(endpoint["url"], filename, data, self._token)
+            token = image_token(uploaded)
+            if not token:
+                raise MaxApiError(200, "image token missing")
+            attachments.append({"type": "image", "payload": {"token": token}})
+        return self._json(
+            "POST",
+            "/messages",
+            {"user_id": user_id},
+            {"text": text[:4000], "attachments": attachments},
+        )
+
     def send_file(self, user_id: int, filename: str, data: bytes, caption: str) -> bool:
         try:
             endpoint = self._json("POST", "/uploads", {"type": "file"}, None)
@@ -71,7 +87,7 @@ class MaxClient:
         except (MaxApiError, KeyError, TypeError):
             return False
 
-    def _upload(self, upload_url: str, filename: str, data: bytes) -> dict:
+    def _upload(self, upload_url: str, filename: str, data: bytes, token: str | None = None) -> dict:
         boundary = f"----maxbot{uuid.uuid4().hex}"
         safe = filename.replace('"', "").replace("\r", "").replace("\n", "")
         head = (
@@ -80,12 +96,13 @@ class MaxClient:
             "Content-Type: application/octet-stream\r\n\r\n"
         ).encode()
         body = head + data + f"\r\n--{boundary}--\r\n".encode()
-        status, payload = self._transport(
-            "POST",
-            upload_url,
-            {"Content-Type": f"multipart/form-data; boundary={boundary}"},
-            body,
-        )
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        if token:
+            parsed = urllib.parse.urlparse(upload_url)
+            if parsed.scheme != "https" or not parsed.hostname:
+                raise MaxApiError(0, "upload url rejected")
+            headers["Authorization"] = token
+        status, payload = self._transport("POST", upload_url, headers, body)
         if status >= 300 or not isinstance(payload, dict):
             raise MaxApiError(status, "upload failed")
         return payload
@@ -105,6 +122,20 @@ class MaxClient:
                 message = str(payload.get("message") or payload.get("error") or "")
             raise MaxApiError(status, message or "request failed")
         return payload if isinstance(payload, dict) else {}
+
+
+def image_token(uploaded: dict) -> str | None:
+    if not isinstance(uploaded, dict):
+        return None
+    direct = uploaded.get("token")
+    if isinstance(direct, str) and direct:
+        return direct
+    photos = uploaded.get("photos")
+    if isinstance(photos, dict):
+        for item in photos.values():
+            if isinstance(item, dict) and item.get("token"):
+                return str(item["token"])
+    return None
 
 
 def socket_timeout_for(url: str) -> float:

@@ -1,7 +1,7 @@
 // Мост к сервисам сайта. Протокол — одна JSON-строка на запрос.
 // В stdout только протокол. Ошибки базы пишутся в stderr без текста обращения.
 
-import { writeSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -71,7 +71,42 @@ async function handle(request) {
   if (op === "claim") {
     const rows = await pool.many(
       `SELECT n.id, n.kind, n.appeal_id, n.payload, n.attempts, u.max_id,
-              a.deadline_at, a.reg_number AS appeal_number
+              a.deadline_at, a.reg_number AS appeal_number,
+              CASE WHEN n.kind = 'answer_ready' THEN (
+                SELECT ans.text FROM answers ans
+                WHERE ans.id = (
+                  SELECT picked.id FROM answers picked
+                  WHERE picked.appeal_id = n.appeal_id AND picked.status = 'approved'
+                    AND (
+                      picked.id::text = n.payload->>'answer_id'
+                      OR COALESCE(n.payload->>'answer_id', '') = ''
+                    )
+                  ORDER BY CASE WHEN picked.id::text = n.payload->>'answer_id' THEN 0 ELSE 1 END,
+                           picked.id DESC
+                  LIMIT 1
+                )
+              ) END AS answer_text,
+              CASE WHEN n.kind = 'answer_ready' THEN COALESCE((
+                SELECT json_agg(json_build_object(
+                  'name', substring(att.url from '/appeals/files/([a-f0-9]{32}\\.(?:jpg|png|gif))$'),
+                  'mime', att.mime
+                ))
+                FROM answers ans
+                JOIN attachments att ON att.owner_type = 'answer' AND att.owner_id = ans.id
+                WHERE ans.id = (
+                  SELECT picked.id FROM answers picked
+                  WHERE picked.appeal_id = n.appeal_id AND picked.status = 'approved'
+                    AND (
+                      picked.id::text = n.payload->>'answer_id'
+                      OR COALESCE(n.payload->>'answer_id', '') = ''
+                    )
+                  ORDER BY CASE WHEN picked.id::text = n.payload->>'answer_id' THEN 0 ELSE 1 END,
+                           picked.id DESC
+                  LIMIT 1
+                )
+                  AND att.kind = 'photo'
+                  AND att.url ~ '/appeals/files/[a-f0-9]{32}\\.(jpg|png|gif)$'
+              ), '[]'::json) END AS photos
        FROM notifications n
        JOIN users u ON u.id = n.recipient_user_id
        LEFT JOIN appeals a ON a.id = n.appeal_id
@@ -81,6 +116,31 @@ async function handle(request) {
       [],
     );
     write({ id, ok: true, result: rows });
+    return;
+  }
+  if (op === "photo") {
+    const name = String(request.name || "");
+    if (!/^[a-f0-9]{32}\.(jpg|png|gif)$/.test(name)) {
+      write({ id, ok: false, error: "not_found" });
+      return;
+    }
+    const dir = path.resolve(root, "data", "answer-photos");
+    const full = path.resolve(dir, name);
+    if (full !== path.join(dir, name)) {
+      write({ id, ok: false, error: "not_found" });
+      return;
+    }
+    let data;
+    try {
+      data = readFileSync(full);
+    } catch {
+      write({ id, ok: false, error: "not_found" });
+      return;
+    }
+    const mime = name.endsWith(".png") ? "image/png"
+      : name.endsWith(".gif") ? "image/gif"
+        : "image/jpeg";
+    write({ id, ok: true, result: { mime, data: data.toString("base64") } });
     return;
   }
   if (op === "mark") {

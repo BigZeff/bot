@@ -16,6 +16,7 @@ class FakeSite:
         self.appeals = []
         self.notifications = []
         self.calls = []
+        self.files = {}
         self.public_url = "http://localhost:3000"
 
     def call(self, service, method, *args):
@@ -96,6 +97,9 @@ class FakeSite:
 
     def meta(self):
         return {"publicUrl": self.public_url}
+
+    def read_photo(self, name):
+        return self.files.get(name)
 
     def claim_notifications(self):
         return [item for item in self.notifications if not item.get("sent_at") and item["attempts"] < 5]
@@ -211,6 +215,100 @@ def test_notification_does_not_copy_personal_fields():
     assert buttons[0][0]["payload"] == "sup:4"
 
 
+def test_answer_ready_sends_text_and_photo_to_the_citizen():
+    site = FakeSite()
+    site.files["a" * 32 + ".jpg"] = b"\xff\xd8\xff\xe0"
+    site.notifications.append({
+        "id": 3,
+        "max_id": "20609540",
+        "kind": "answer_ready",
+        "appeal_id": 32,
+        "payload": {"reg_number": "2026-0032", "full_name": "Анна", "description": "секрет"},
+        "answer_text": "Работы выполнены.",
+        "photos": [{"name": "a" * 32 + ".jpg", "mime": "image/jpeg"}],
+        "attempts": 0,
+        "sent_at": None,
+    })
+
+    class PhotoMessenger:
+        def __init__(self):
+            self.images = []
+
+        def send(self, user_id, text, buttons=None):
+            raise AssertionError("текст без фото")
+
+        def send_images(self, user_id, text, images):
+            self.images.append((user_id, text, images))
+
+    messenger = PhotoMessenger()
+    assert deliver_outbox(site, messenger) == 1
+    user_id, text, images = messenger.images[0]
+    assert user_id == 20609540
+    assert "Работы выполнены" in text
+    assert "Анна" not in text
+    assert "секрет" not in text
+    assert images[0][0] == "photo.jpg"
+    assert images[0][1].startswith(b"\xff\xd8")
+    assert site.notifications[0]["sent_at"] == "sent"
+
+
+def test_webp_does_not_block_the_answer_text():
+    site = FakeSite()
+    site.files["c" * 32 + ".webp"] = b"RIFF"
+    site.notifications.append({
+        "id": 5,
+        "max_id": "10",
+        "kind": "answer_ready",
+        "appeal_id": 1,
+        "payload": {"reg_number": "2026-0008"},
+        "answer_text": "Работы выполнены.",
+        "photos": [{"name": "c" * 32 + ".webp", "mime": "image/webp"}],
+        "attempts": 0,
+        "sent_at": None,
+    })
+
+    class TextOnly:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, user_id, text, buttons=None):
+            self.sent.append(text)
+
+        def send_images(self, user_id, text, images):
+            raise AssertionError("webp не отправляется картинкой")
+
+    messenger = TextOnly()
+    assert deliver_outbox(site, messenger) == 1
+    assert messenger.sent == ["По обращению 2026-0008 дан ответ.\n\nРаботы выполнены."]
+    assert site.notifications[0]["sent_at"] == "sent"
+
+
+def test_missing_photo_is_not_marked_sent():
+    site = FakeSite()
+    site.notifications.append({
+        "id": 4,
+        "max_id": "10",
+        "kind": "answer_ready",
+        "appeal_id": 1,
+        "payload": {"reg_number": "2026-0001"},
+        "answer_text": "Ответ",
+        "photos": [{"name": "b" * 32 + ".jpg", "mime": "image/jpeg"}],
+        "attempts": 0,
+        "sent_at": None,
+    })
+
+    class Silent:
+        def send(self, user_id, text, buttons=None):
+            return None
+
+        def send_images(self, user_id, text, images):
+            return None
+
+    deliver_outbox(site, Silent())
+    assert site.notifications[0]["sent_at"] is None
+    assert site.notifications[0]["last_error"] == "send_failed"
+
+
 def test_outbox_skips_missing_max_id_and_keeps_failed_send():
     site = FakeSite()
     site.notifications.append({
@@ -296,3 +394,5 @@ def test_bridge_does_not_print_secrets():
     bridge = open("bridge/site-bridge.mjs", encoding="utf-8").read()
     assert "console.log" not in bridge
     assert "password" not in bridge.lower()
+    assert "payload->>'answer_id'" in bridge
+    assert "jpg|png|gif" in bridge
