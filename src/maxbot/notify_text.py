@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from maxbot.clock import format_date
@@ -69,6 +70,10 @@ def render_notification(row: dict, panel_url: str = "") -> tuple[str, list | Non
             text += f" Откройте панель: {link}"
     elif kind == "answer_ready":
         text = f"По обращению {number} дан ответ."
+        answer = str(row.get("answer_text") or "").strip()
+        if answer:
+            text += "\n\n" + answer
+        text = text[:4000]
     elif kind == "rate_request":
         text = f"Оцените ответ по обращению {number}."
         if appeal_id:
@@ -119,13 +124,59 @@ def deliver_outbox(site, messenger) -> int:
             continue
         text, buttons = render_notification(row, panel)
         try:
-            messenger.send(int(max_id), text, buttons)
+            images = _load_photos(site, row.get("photos"))
+            if images:
+                messenger.send_images(int(max_id), text, images)
+            else:
+                messenger.send(int(max_id), text, buttons)
         except Exception:
             site.mark_notification(note_id, "send_failed")
             continue
         site.mark_notification(note_id, None)
         sent += 1
     return sent
+
+
+def _load_photos(site, raw) -> list[tuple[str, bytes]]:
+    photos = raw
+    if isinstance(photos, str):
+        try:
+            photos = json.loads(photos)
+        except json.JSONDecodeError:
+            photos = []
+    if not photos:
+        return []
+    if not isinstance(photos, list):
+        raise LookupError("photo")
+    loaded = []
+    for photo in photos:
+        if not isinstance(photo, dict):
+            raise LookupError("photo")
+        if not _max_can_show(photo):
+            continue
+        name = str(photo.get("name") or "")
+        data = site.read_photo(name)
+        if not data:
+            raise LookupError("photo")
+        loaded.append((_image_filename(photo), bytes(data)))
+    return loaded
+
+
+def _max_can_show(photo: dict) -> bool:
+    name = str(photo.get("name") or "").lower()
+    mime = str(photo.get("mime") or "").lower()
+    if name.endswith(".webp") or mime == "image/webp":
+        return False
+    return True
+
+
+def _image_filename(photo: dict) -> str:
+    mime = str(photo.get("mime") or "")
+    ext = {
+        "image/png": "png",
+        "image/gif": "gif",
+    }.get(mime, "jpg")
+    return f"photo.{ext}"
 
 
 def _link(panel_url: str, appeal_id) -> str:

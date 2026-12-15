@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from maxbot.errors import MaxApiError
-from maxbot.max_api import MaxClient, _EXTRA_CA, max_ssl_context, socket_timeout_for
+from maxbot.max_api import MaxClient, _EXTRA_CA, image_token, max_ssl_context, socket_timeout_for
 
 
 def test_send_message_uses_authorization_header_and_keyboard():
@@ -80,6 +80,44 @@ def test_callback_answer_always_has_message_or_notification():
     assert calls[1]["message"]["text"].startswith("Без согласия")
     assert calls[1]["message"]["attachments"][0]["type"] == "inline_keyboard"
     assert calls[1]["message"]["attachments"][0]["payload"]["buttons"][0][0]["payload"] == "consent:yes"
+
+
+def test_image_message_uses_upload_token_not_a_link():
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append((method, url, headers, body))
+        if url.endswith("/uploads?type=image"):
+            return 200, {"url": "https://iu.example/upload"}
+        if url.startswith("https://iu.example"):
+            return 200, {"photos": {"9": {"token": "img-token"}}}
+        return 200, {}
+
+    client = MaxClient("secret-token", "https://platform-api2.max.ru", transport)
+    client.send_images(10, "По обращению дан ответ.", [("photo.jpg", b"\xff\xd8\xff")])
+    upload = calls[1]
+    assert upload[2]["Authorization"] == "secret-token"
+    message = json.loads(calls[2][3].decode())
+    assert message["attachments"] == [{"type": "image", "payload": {"token": "img-token"}}]
+    assert "http" not in message["text"]
+    assert image_token({"token": "plain"}) == "plain"
+
+
+def test_image_upload_does_not_send_the_token_to_a_cleartext_url():
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append((url, headers))
+        if "type=image" in url:
+            return 200, {"url": "http://evil.example/upload"}
+        return 200, {"token": "img-token"}
+
+    client = MaxClient("secret-token", "https://platform-api2.max.ru", transport)
+    with pytest.raises(MaxApiError):
+        client.send_images(10, "Ответ", [("photo.jpg", b"\xff\xd8")])
+    assert [url for url, _headers in calls] == [
+        "https://platform-api2.max.ru/uploads?type=image",
+    ]
 
 
 def test_send_file_falls_back_when_upload_is_unavailable():

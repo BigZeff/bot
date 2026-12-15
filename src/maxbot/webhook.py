@@ -35,6 +35,9 @@ class MaxMessenger:
     def send_file(self, user_id: int, filename: str, data: bytes, caption: str) -> bool:
         return self.client.send_file(user_id, filename, data, caption)
 
+    def send_images(self, user_id: int, text: str, images: list[tuple[str, bytes]]) -> None:
+        self.client.send_images(user_id, text, images)
+
 
 def process_update(session, messenger, update: dict, storage=None, initial_admin_max_id: int | None = None, clock: Clock | None = None) -> None:
     dialog = Dialog(
